@@ -8,8 +8,13 @@ export const dynamicParams = true
 export const revalidate = 86400
 
 export async function generateStaticParams() {
-  const ids = await fetchAllAnimeIds()
-  return ids.map((id) => ({ id }))
+  // DB取得に失敗(環境変数未設定等)してもビルドを落とさない。空ならオンデマンドISRで生成される。
+  try {
+    const ids = await fetchAllAnimeIds()
+    return ids.map((id) => ({ id }))
+  } catch {
+    return []
+  }
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {

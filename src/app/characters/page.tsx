@@ -11,10 +11,18 @@ export const metadata: Metadata = {
 export const revalidate = 3600
 
 export default async function CharacterListPage() {
-  const [{ characters: initialCharacters, total: initialTotal }, availableTags] = await Promise.all([
-    fetchCharacters(1, 24),
-    fetchCharacterTags(),
-  ])
+  // DB取得に失敗(環境変数未設定等)してもビルドを落とさない。クライアント側で再取得される。
+  let initialCharacters: Awaited<ReturnType<typeof fetchCharacters>>['characters'] = []
+  let initialTotal = 0
+  let availableTags: string[] = []
+  try {
+    const [charRes, tags] = await Promise.all([fetchCharacters(1, 24), fetchCharacterTags()])
+    initialCharacters = charRes.characters
+    initialTotal = charRes.total
+    availableTags = tags
+  } catch (e) {
+    console.error('characters: DB取得に失敗しました', e)
+  }
 
   return (
     <CharactersClient
