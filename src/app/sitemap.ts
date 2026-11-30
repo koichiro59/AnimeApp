@@ -6,11 +6,6 @@ export const revalidate = 86400
 const BASE_URL = 'https://aniref.net'
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [animeIds, characterIds] = await Promise.all([
-    fetchAllAnimeIds(),
-    fetchIndexableCharacterIds(),
-  ])
-
   // 全URLに lastModified を付与。直近でキャラ属性(誕生日/血液型等)を大量補完したため、
   // 再クロールを促すシグナルとして機能する。
   const lastModified = new Date()
@@ -20,6 +15,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${BASE_URL}/animes`, lastModified, changeFrequency: 'daily', priority: 0.9 },
     { url: `${BASE_URL}/characters`, lastModified, changeFrequency: 'daily', priority: 0.9 },
   ]
+
+  // DB取得に失敗(環境変数未設定等)してもビルドを落とさず、最低限のサイトマップを返す
+  let animeIds: string[] = []
+  let characterIds: string[] = []
+  try {
+    ;[animeIds, characterIds] = await Promise.all([
+      fetchAllAnimeIds(),
+      fetchIndexableCharacterIds(),
+    ])
+  } catch (e) {
+    console.error('sitemap: DB取得に失敗したため静的ルートのみ返します', e)
+    return staticRoutes
+  }
 
   const animeRoutes: MetadataRoute.Sitemap = animeIds.map((id) => ({
     url: `${BASE_URL}/anime/${id}`,

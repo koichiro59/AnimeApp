@@ -69,12 +69,18 @@ const AnimeShowcaseCard = ({ anime, characters }: AnimeWithChars) => {
 }
 
 export default async function HomePage() {
-  const { animes: allAnimes } = await fetchAnimes(1, 12)
-  const charResults = await Promise.all(allAnimes.map((a) => fetchCharactersPreview(a.anime_id, 3)))
-  const items: AnimeWithChars[] = allAnimes
-    .map((anime, i) => ({ anime, characters: charResults[i] }))
-    .filter(({ characters }) => characters.some((c) => c.image_url !== null))
-    .slice(0, 6)
+  // DB取得に失敗(環境変数未設定等)してもビルドを落とさない。実行時ISRで再生成される。
+  let items: AnimeWithChars[] = []
+  try {
+    const { animes: allAnimes } = await fetchAnimes(1, 12)
+    const charResults = await Promise.all(allAnimes.map((a) => fetchCharactersPreview(a.anime_id, 3)))
+    items = allAnimes
+      .map((anime, i) => ({ anime, characters: charResults[i] }))
+      .filter(({ characters }) => characters.some((c) => c.image_url !== null))
+      .slice(0, 6)
+  } catch (e) {
+    console.error('home: DB取得に失敗しました', e)
+  }
 
   return (
     <>

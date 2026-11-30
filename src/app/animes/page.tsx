@@ -11,10 +11,18 @@ export const metadata: Metadata = {
 export const revalidate = 3600
 
 export default async function AnimeListPage() {
-  const [{ animes: initialAnimes, total: initialTotal }, availableGenres] = await Promise.all([
-    fetchAnimes(1, 20),
-    fetchGenres(),
-  ])
+  // DB取得に失敗(環境変数未設定等)してもビルドを落とさない。クライアント側で再取得される。
+  let initialAnimes: Awaited<ReturnType<typeof fetchAnimes>>['animes'] = []
+  let initialTotal = 0
+  let availableGenres: string[] = []
+  try {
+    const [animesRes, genres] = await Promise.all([fetchAnimes(1, 20), fetchGenres()])
+    initialAnimes = animesRes.animes
+    initialTotal = animesRes.total
+    availableGenres = genres
+  } catch (e) {
+    console.error('animes: DB取得に失敗しました', e)
+  }
 
   return (
     <AnimesClient
