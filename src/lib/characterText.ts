@@ -59,6 +59,24 @@ export const buildCharacterDescription = (character: Character, anime: Anime | n
 }
 
 /**
+ * <title> 用。検索需要の高い属性ラベル（年齢・誕生日・声優 等）のうち、
+ * そのキャラが実データを持つものを上位3つまで並べる。
+ * 「キャラ名 年齢」「キャラ名 声優」等のロングテール検索にタイトルで一致させる狙い。
+ */
+export const buildCharacterTitle = (character: Character, anime: Anime | null): string => {
+  const base = anime ? `${character.name}（${anime.title}）` : character.name
+  const labels: string[] = []
+  if (character.age != null) labels.push('年齢')
+  if (character.birthday) labels.push('誕生日')
+  if (character.voice_actor) labels.push('声優')
+  if (character.height != null) labels.push('身長')
+  if (character.blood_type && VALID_BLOOD.has(character.blood_type)) labels.push('血液型')
+  const top = labels.slice(0, 3)
+  const suffix = top.length ? `の${top.join('・')}` : 'のプロフィール'
+  return `${base}${suffix}｜アニレフ`
+}
+
+/**
  * meta description 用の属性前出し文（約120字）。
  * 「キャラ名 声優/年齢/誕生日」等の検索クエリに一致しやすくCTRを高める。
  */
