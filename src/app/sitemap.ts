@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next'
-import { fetchAllAnimeIds, fetchIndexableCharacterIds } from '@/lib/db'
+import { fetchAllAnimeIds, fetchIndexableCharacterIds, fetchAnimeYears } from '@/lib/db'
 
 export const revalidate = 86400
 
@@ -19,15 +19,25 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // DB取得に失敗(環境変数未設定等)してもビルドを落とさず、最低限のサイトマップを返す
   let animeIds: string[] = []
   let characterIds: string[] = []
+  let years: Awaited<ReturnType<typeof fetchAnimeYears>> = []
   try {
-    ;[animeIds, characterIds] = await Promise.all([
+    ;[animeIds, characterIds, years] = await Promise.all([
       fetchAllAnimeIds(),
       fetchIndexableCharacterIds(),
+      fetchAnimeYears(),
     ])
   } catch (e) {
     console.error('sitemap: DB取得に失敗したため静的ルートのみ返します', e)
     return staticRoutes
   }
+
+  // 年別ハブ（クロール経路の中核。全アニメ→全キャラへの入口）
+  const yearRoutes: MetadataRoute.Sitemap = years.map((y) => ({
+    url: `${BASE_URL}/animes/year/${y.year}`,
+    lastModified,
+    changeFrequency: 'weekly',
+    priority: 0.8,
+  }))
 
   const animeRoutes: MetadataRoute.Sitemap = animeIds.map((id) => ({
     url: `${BASE_URL}/anime/${id}`,
@@ -43,5 +53,5 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.6,
   }))
 
-  return [...staticRoutes, ...animeRoutes, ...characterRoutes]
+  return [...staticRoutes, ...yearRoutes, ...animeRoutes, ...characterRoutes]
 }

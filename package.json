@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "gen:image-urls": "npx tsx scripts/generateImageUrlSQL.ts"
+    "gen:image-urls": "npx tsx scripts/generateImageUrlSQL.ts",
+    "graph": "npx tsx scripts/graph/buildGraph.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.111.0",

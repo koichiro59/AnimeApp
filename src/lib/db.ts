@@ -71,6 +71,53 @@ export const fetchAnimes = async (
   return { animes: animes as Anime[], total: count ?? 0 }
 }
 
+// 年別ハブ用: broadcast_season の先頭4桁から年ごとの作品数を集計する。
+// クロール可能な内部リンクの入口（/animes → /animes/year/YYYY）を作るためのデータ。
+export type AnimeYear = { year: string; count: number }
+
+export const fetchAnimeYears = async (): Promise<AnimeYear[]> => {
+  const counts = new Map<string, number>()
+  const PAGE = 1000
+  let from = 0
+  while (true) {
+    const { data, error } = await supabase
+      .from('animes').select('broadcast_season').eq('is_hidden', false).range(from, from + PAGE - 1)
+    if (error) throw error
+    for (const row of (data ?? []) as { broadcast_season: string | null }[]) {
+      const m = row.broadcast_season?.match(/^(\d{4})/)
+      if (m) counts.set(m[1], (counts.get(m[1]) ?? 0) + 1)
+    }
+    if ((data ?? []).length < PAGE) break
+    from += PAGE
+  }
+  return [...counts.entries()]
+    .map(([year, count]) => ({ year, count }))
+    .sort((a, b) => b.year.localeCompare(a.year))
+}
+
+// 年別ハブ用: その年の全アニメをリンク生成に必要な最小列で全件取得する（ページング無し）。
+type AnimeListItem = Pick<Anime, 'anime_id' | 'title' | 'image_url' | 'broadcast_season'>
+
+export const fetchAnimesByYear = async (year: string): Promise<AnimeListItem[]> => {
+  const results: AnimeListItem[] = []
+  const PAGE = 1000
+  let from = 0
+  while (true) {
+    const { data, error } = await supabase
+      .from('animes')
+      .select('anime_id, title, image_url, broadcast_season')
+      .eq('is_hidden', false)
+      .ilike('broadcast_season', `${year}%`)
+      .order('popularity', { ascending: false, nullsFirst: false })
+      .range(from, from + PAGE - 1)
+    if (error) throw error
+    results.push(...((data ?? []) as AnimeListItem[]))
+    if ((data ?? []).length < PAGE) break
+    from += PAGE
+  }
+  return results
+}
+
 export const fetchAnimeById = async (animeId: string): Promise<Anime | null> => {
   const { data, error } = await supabase
     .from('animes')
