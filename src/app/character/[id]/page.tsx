@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { fetchCharacterById, fetchAnimeById, fetchCharactersByAnimeId, fetchCanonicalCharacterId } from '@/lib/db'
-import { buildCharacterDescription, buildMetaDescription, hasRichData } from '@/lib/characterText'
+import { buildCharacterDescription, buildCharacterTitle, buildMetaDescription, hasRichData } from '@/lib/characterText'
 import { notFound } from 'next/navigation'
 
 export const dynamicParams = true
@@ -20,7 +20,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   if (!character) return { title: 'アニレフ' }
 
   const anime = character.anime_id ? await fetchAnimeById(character.anime_id) : null
-  const titleStr = anime ? `${character.name}（${anime.title}）` : character.name
+  // 「キャラ名 年齢/誕生日/声優」等の検索に一致させるため、属性ラベルをタイトルに前出しする
+  const pageTitle = buildCharacterTitle(character, anime)
 
   const description = buildMetaDescription(character, anime)
 
@@ -33,12 +34,12 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const canonicalUrl = `https://aniref.net/character/${canonicalId}`
 
   return {
-    title: `${titleStr} | アニレフ`,
+    title: pageTitle,
     description,
     alternates: { canonical: canonicalUrl },
     ...(isThinContent && { robots: { index: false, follow: true } }),
     openGraph: {
-      title: `${titleStr} | アニレフ`,
+      title: pageTitle,
       description,
       url: canonicalUrl,
       images: character.image_url ? [{ url: character.image_url }] : [],
