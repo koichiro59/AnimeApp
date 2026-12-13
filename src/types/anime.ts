@@ -9,5 +9,6 @@ export type Anime = {
   synopsis: string | null
   anilist_id: number | null
   image_url: string | null
+  is_hidden?: boolean | null
   genres?: string[]
 }
