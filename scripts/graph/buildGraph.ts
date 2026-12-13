@@ -8,14 +8,16 @@
  * 設計書: docs/graph-engineering-improvement.md
  *
  * 使い方:
- *   npx tsx scripts/graph/buildGraph.ts            → レポートを標準出力
+ *   npx tsx scripts/graph/buildGraph.ts            → レポートを標準出力（GSC連携は自動／鍵が無ければスキップ）
  *   npx tsx scripts/graph/buildGraph.ts --json     → scripts/graph/out/snapshot-YYYY-MM-DD.json も出力
  *   npx tsx scripts/graph/buildGraph.ts --top 50   → 孤立ノード上位の表示件数(既定20)
+ *   npx tsx scripts/graph/buildGraph.ts --no-gsc   → GSC連携を無効化
  */
 import * as fs from 'fs'
 import * as path from 'path'
 import * as dotenv from 'dotenv'
 import { createClient } from '@supabase/supabase-js'
+import { fetchGsc, type GscResult } from './fetchGsc'
 
 dotenv.config({ path: '.env.local' })
 
@@ -24,6 +26,7 @@ const supabase = createClient(
   (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY)!,
 )
 
+const USE_GSC = !process.argv.includes('--no-gsc')
 const TOP_N = (() => {
   const i = process.argv.indexOf('--top')
   return i >= 0 ? Number(process.argv[i + 1]) || 20 : 20
@@ -198,6 +201,16 @@ async function main() {
 
   const indexRate = richChars.length > 0 ? (richChars.length - orphanRichChars.length) / richChars.length : 1
 
+  // ---- GSC連携（North Star計測 + 検索露出のあるページ抽出） ----
+  let gsc: GscResult | null = null
+  if (USE_GSC) {
+    try {
+      gsc = await fetchGsc(28)
+    } catch (e) {
+      console.log(`（GSC連携スキップ: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}）`)
+    }
+  }
+
   // ---- レポート ----
   const pct = (n: number) => `${(n * 100).toFixed(1)}%`
   console.log('\n================ グラフ指標サマリー ================')
@@ -207,6 +220,12 @@ async function main() {
   console.log(`  うち孤立(未到達)    : ${orphanRichChars.length}`)
   console.log(`到達率(index_rate代理): ${pct(indexRate)}`)
   console.log(`平均クロール深度      : ${avgDepth.toFixed(2)}`)
+  if (gsc) {
+    console.log(`--- GSC (${gsc.startDate}〜${gsc.endDate}) ---`)
+    console.log(`North Star クリック   : ${gsc.totals.clicks}`)
+    console.log(`合計表示回数          : ${gsc.totals.impressions}`)
+    console.log(`検索露出ページ数      : ${gsc.rows.length}  (インデックス対象 ${richChars.length} 中)`)
+  }
   console.log('===================================================\n')
 
   if (orphanAnimes.length > 0) {
@@ -229,6 +248,28 @@ async function main() {
     console.log('')
   }
 
+  // 検索露出(表示回数>0)のあるページ。孤立/深度を併記し「需要はあるのに弱い」ページを可視化する。
+  let demand: { node: string; impressions: number; clicks: number; position: number; orphan: boolean; depth: number | null }[] = []
+  if (gsc) {
+    demand = [...gsc.byNode.entries()]
+      .filter(([, r]) => r.impressions > 0)
+      .map(([node, r]) => ({
+        node,
+        impressions: r.impressions,
+        clicks: r.clicks,
+        position: r.position,
+        orphan: !reachable(node),
+        depth: depth.get(node) ?? null,
+      }))
+      .sort((a, b) => b.impressions - a.impressions)
+    console.log(`🔹 検索露出のあるページ ${demand.length}件（表示回数順・上位${Math.min(TOP_N, demand.length)}）`)
+    for (const d of demand.slice(0, TOP_N)) {
+      const flag = d.orphan ? '⚠孤立' : `深度${d.depth}`
+      console.log(`   ${d.node}  impr=${d.impressions} clicks=${d.clicks} pos=${d.position.toFixed(1)}  ${flag}`)
+    }
+    console.log('')
+  }
+
   if (WRITE_JSON) {
     const outDir = path.join('scripts', 'graph', 'out')
     fs.mkdirSync(outDir, { recursive: true })
@@ -243,9 +284,15 @@ async function main() {
         orphan_indexable_chars: orphanRichChars.length,
         index_rate: Number(indexRate.toFixed(4)),
         avg_click_depth: Number(avgDepth.toFixed(2)),
+        // North Star(=PV代理): GSC期間クリック。前日/前週diffはスナップショット間で比較する。
+        gsc_clicks: gsc?.totals.clicks ?? null,
+        gsc_impressions: gsc?.totals.impressions ?? null,
+        gsc_exposed_pages: gsc?.rows.length ?? null,
+        gsc_period: gsc ? `${gsc.startDate}〜${gsc.endDate}` : null,
       },
       orphanAnimes: orphanAnimes.map((a) => ({ id: a.anime_id, popularity: a.popularity, season: a.broadcast_season, title: a.title })),
       orphanChars: orphanRichChars.map((c) => ({ id: c.character_id, favourites: c.favourites, reason: reasonOf(c), name: c.name })),
+      exposedPages: demand,
     }
     const file = path.join(outDir, `snapshot-${date}.json`)
     fs.writeFileSync(file, JSON.stringify(snapshot, null, 2))
