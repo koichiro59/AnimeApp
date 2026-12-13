@@ -164,6 +164,7 @@ export const fetchCharacterById = async (characterId: string): Promise<Character
 // canonical選定・noindex判定で参照する最小フィールド
 type CanonRow = {
   character_id: string
+  anime_id: string | null
   favourites: number | null
   description: string | null
   voice_actor: string | null
@@ -172,7 +173,21 @@ type CanonRow = {
   birthday: string | null
   tags: string[] | null
 }
-const CANON_COLS = 'character_id, anilist_id, favourites, description, voice_actor, age, height, birthday, tags'
+const CANON_COLS = 'character_id, anime_id, anilist_id, favourites, description, voice_actor, age, height, birthday, tags'
+
+// 公開作品(is_hidden=false)の anime_id 集合。非公開作品のキャラをサイトマップ/canonicalから除外するのに使う。
+const fetchVisibleAnimeIdSet = async (): Promise<Set<string>> => new Set(await fetchAllAnimeIds())
+
+// 指定キャラ行のうち、公開作品に属する行だけ返す（該当作品の is_hidden を小さなクエリで確認）
+const filterVisibleAnimeRows = async <T extends { anime_id: string | null }>(rows: T[]): Promise<T[]> => {
+  const animeIds = [...new Set(rows.map((r) => r.anime_id).filter((x): x is string => !!x))]
+  if (animeIds.length === 0) return []
+  const { data, error } = await supabase
+    .from('animes').select('anime_id').eq('is_hidden', false).in('anime_id', animeIds)
+  if (error) return rows // 取得失敗時は現状維持（除外しない）
+  const visible = new Set((data ?? []).map((a: { anime_id: string }) => a.anime_id))
+  return rows.filter((r) => r.anime_id != null && visible.has(r.anime_id))
+}
 
 // ページ側 hasRichData と同条件（インデックス対象=情報量のあるページ）
 const rowIsRich = (c: CanonRow): boolean =>
@@ -190,10 +205,13 @@ const pickCanonical = (rows: CanonRow[]): string =>
   })[0].character_id
 
 // 同じ anilist_id を持つ重複キャラ（作品違いの同一キャラ）の正規ページを返す。
+// 非公開作品のキャラページは noindex 対象なので、canonical がそこを指す矛盾を避け公開作品の行を優先する。
 export const fetchCanonicalCharacterId = async (anilistId: number): Promise<string | null> => {
   const { data, error } = await supabase.from('characters').select(CANON_COLS).eq('anilist_id', anilistId)
   if (error || !data || data.length === 0) return null
-  return pickCanonical(data as CanonRow[])
+  const rows = data as CanonRow[]
+  const visible = await filterVisibleAnimeRows(rows)
+  return pickCanonical(visible.length > 0 ? visible : rows)
 }
 
 export const fetchAllCharacterIds = async (): Promise<string[]> => {
@@ -213,6 +231,7 @@ export const fetchAllCharacterIds = async (): Promise<string[]> => {
 
 // サイトマップに載せるキャラID。ページ側の noindex 判定・canonical と完全に揃える:
 //  - 情報量のある(rich)キャラのみ（image_url は全件埋まりで指標にならない）
+//  - 非公開作品(is_hidden=true)/欠落作品のキャラは除外（内部リンク無し＝孤立ページの申請を防ぐ）
 //  - 重複キャラ(同anilist_id)は正規ページ1件に集約
 export const fetchIndexableCharacterIds = async (): Promise<string[]> => {
   const rows: (CanonRow & { anilist_id: number | null })[] = []
@@ -226,10 +245,14 @@ export const fetchIndexableCharacterIds = async (): Promise<string[]> => {
     from += PAGE
   }
 
-  // anilist_id ごとにグループ化し、rich な行が1つでもあれば正規ページを採用
+  const visibleAnimeIds = await fetchVisibleAnimeIdSet()
+
+  // anilist_id ごとにグループ化し、rich な行が1つでもあれば正規ページを採用。
+  // 非公開/欠落作品のキャラ行はグループ化前に除外する。
   const groups = new Map<number, (CanonRow & { anilist_id: number | null })[]>()
   for (const r of rows) {
     if (r.anilist_id == null) continue
+    if (r.anime_id == null || !visibleAnimeIds.has(r.anime_id)) continue
     const g = groups.get(r.anilist_id)
     if (g) g.push(r)
     else groups.set(r.anilist_id, [r])

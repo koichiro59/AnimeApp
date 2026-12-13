@@ -24,7 +24,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
   const description = buildMetaDescription(character, anime)
 
-  const isThinContent = !hasRichData(character)
+  // 薄コンテンツ、または登場作品が非公開のキャラは noindex（サイトマップ除外と揃える）
+  const isThinContent = !hasRichData(character) || anime?.is_hidden === true
 
   // 同一キャラ（同anilist_id）の重複ページは正規ページにcanonicalを集約する
   const canonicalId =
