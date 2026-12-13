@@ -1,2 +1,8 @@
 # グラフエンジニアリングの出力スナップショット（生成物）
 out/
+
+# GSC 認証情報（秘密情報。Gitに絶対に上げない）
+.gsc-key.json
+*.gsc-key.json
+.gsc-oauth-client.json
+.gsc-token.json
