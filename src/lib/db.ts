@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { isIndexableCharacter } from './indexPolicy'
 import type { Anime } from '@/types/anime'
 import type { Character } from '@/types/character'
 
@@ -133,10 +134,19 @@ export const fetchAnimeById = async (animeId: string): Promise<Anime | null> => 
 }
 
 export const fetchAllAnimeIds = async (): Promise<string[]> => {
-  const { data, error } = await supabase
-    .from('animes').select('anime_id').eq('is_hidden', false)
-  if (error) throw error
-  return (data ?? []).map((a: { anime_id: string }) => a.anime_id)
+  // Supabaseは1リクエスト最大1000件。公開作品は1000件を超えるため必ずページングする。
+  const results: string[] = []
+  const PAGE = 1000
+  let from = 0
+  while (true) {
+    const { data, error } = await supabase
+      .from('animes').select('anime_id').eq('is_hidden', false).order('anime_id').range(from, from + PAGE - 1)
+    if (error) throw error
+    results.push(...(data ?? []).map((a: { anime_id: string }) => a.anime_id))
+    if ((data ?? []).length < PAGE) break
+    from += PAGE
+  }
+  return results
 }
 
 export const fetchCharactersPreview = async (animeId: string, limit: number = 3): Promise<Character[]> => {
@@ -189,29 +199,39 @@ const filterVisibleAnimeRows = async <T extends { anime_id: string | null }>(row
   return rows.filter((r) => r.anime_id != null && visible.has(r.anime_id))
 }
 
-// ページ側 hasRichData と同条件（インデックス対象=情報量のあるページ）
-const rowIsRich = (c: CanonRow): boolean =>
-  !!c.description || !!c.voice_actor || c.age != null || c.height != null || !!c.birthday || (c.tags?.length ?? 0) >= 1
-
-// 重複キャラ群から正規ページを決める。インデックス対象(rich)を最優先し、
+// 重複キャラ群から正規ページを決める。インデックス対象(indexPolicy)を最優先し、
 // その中で人気(favourites)降順→id昇順。canonicalがnoindexページを指す矛盾を防ぐ。
 const pickCanonical = (rows: CanonRow[]): string =>
   [...rows].sort((a, b) => {
-    const r = Number(rowIsRich(b)) - Number(rowIsRich(a))
+    const r = Number(isIndexableCharacter(b)) - Number(isIndexableCharacter(a))
     if (r !== 0) return r
     const f = (b.favourites ?? 0) - (a.favourites ?? 0)
     if (f !== 0) return f
     return a.character_id.localeCompare(b.character_id)
   })[0].character_id
 
-// 同じ anilist_id を持つ重複キャラ（作品違いの同一キャラ）の正規ページを返す。
-// 非公開作品のキャラページは noindex 対象なので、canonical がそこを指す矛盾を避け公開作品の行を優先する。
-export const fetchCanonicalCharacterId = async (anilistId: number): Promise<string | null> => {
-  const { data, error } = await supabase.from('characters').select(CANON_COLS).eq('anilist_id', anilistId)
-  if (error || !data || data.length === 0) return null
-  const rows = data as CanonRow[]
-  const visible = await filterVisibleAnimeRows(rows)
-  return pickCanonical(visible.length > 0 ? visible : rows)
+export type CharacterIndexing = { canonicalId: string; indexable: boolean }
+
+// キャラページの canonical と index 可否を決める。サイトマップ(fetchIndexableCharacterIds)と同じ基準。
+//  - 同じ anilist_id の重複キャラは、公開作品の行から選んだ正規ページ1件に集約する
+//  - 正規ページが基準を満たす群は canonical で集約し、noindex は付けない（両者の併用は矛盾した信号になる）
+//  - 基準を満たさない群・非公開作品のキャラは noindex
+export const fetchCharacterIndexing = async (
+  character: Character,
+  animeIsVisible: boolean,
+): Promise<CharacterIndexing> => {
+  const self = { canonicalId: character.character_id, indexable: animeIsVisible && isIndexableCharacter(character) }
+  if (!animeIsVisible || character.anilist_id == null) return self
+
+  const { data, error } = await supabase
+    .from('characters').select(CANON_COLS).eq('anilist_id', character.anilist_id)
+  if (error || !data) return self
+  const visible = await filterVisibleAnimeRows(data as CanonRow[])
+  if (visible.length === 0) return self
+
+  const canonicalId = pickCanonical(visible)
+  const indexable = visible.some(isIndexableCharacter)
+  return indexable ? { canonicalId, indexable } : { canonicalId: character.character_id, indexable }
 }
 
 export const fetchAllCharacterIds = async (): Promise<string[]> => {
@@ -230,7 +250,7 @@ export const fetchAllCharacterIds = async (): Promise<string[]> => {
 }
 
 // サイトマップに載せるキャラID。ページ側の noindex 判定・canonical と完全に揃える:
-//  - 情報量のある(rich)キャラのみ（image_url は全件埋まりで指標にならない）
+//  - indexPolicy の基準（人気・説明文の長さ・属性数）を満たすキャラのみ
 //  - 非公開作品(is_hidden=true)/欠落作品のキャラは除外（内部リンク無し＝孤立ページの申請を防ぐ）
 //  - 重複キャラ(同anilist_id)は正規ページ1件に集約
 export const fetchIndexableCharacterIds = async (): Promise<string[]> => {
@@ -238,7 +258,7 @@ export const fetchIndexableCharacterIds = async (): Promise<string[]> => {
   const PAGE = 1000
   let from = 0
   while (true) {
-    const { data, error } = await supabase.from('characters').select(CANON_COLS).range(from, from + PAGE - 1)
+    const { data, error } = await supabase.from('characters').select(CANON_COLS).order('character_id').range(from, from + PAGE - 1)
     if (error) throw error
     rows.push(...((data ?? []) as (CanonRow & { anilist_id: number | null })[]))
     if ((data ?? []).length < PAGE) break
@@ -247,20 +267,24 @@ export const fetchIndexableCharacterIds = async (): Promise<string[]> => {
 
   const visibleAnimeIds = await fetchVisibleAnimeIdSet()
 
-  // anilist_id ごとにグループ化し、rich な行が1つでもあれば正規ページを採用。
+  // anilist_id ごとにグループ化し、基準を満たす行が1つでもあれば正規ページを採用。
+  // anilist_id が無い行は重複判定できないため単独で判定する。
   // 非公開/欠落作品のキャラ行はグループ化前に除外する。
+  const ids: string[] = []
   const groups = new Map<number, (CanonRow & { anilist_id: number | null })[]>()
   for (const r of rows) {
-    if (r.anilist_id == null) continue
     if (r.anime_id == null || !visibleAnimeIds.has(r.anime_id)) continue
+    if (r.anilist_id == null) {
+      if (isIndexableCharacter(r)) ids.push(r.character_id)
+      continue
+    }
     const g = groups.get(r.anilist_id)
     if (g) g.push(r)
     else groups.set(r.anilist_id, [r])
   }
 
-  const ids: string[] = []
   for (const g of groups.values()) {
-    if (g.some(rowIsRich)) ids.push(pickCanonical(g))
+    if (g.some(isIndexableCharacter)) ids.push(pickCanonical(g))
   }
   return ids
 }

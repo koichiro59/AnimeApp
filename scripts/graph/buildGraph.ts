@@ -17,6 +17,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as dotenv from 'dotenv'
 import { createClient } from '@supabase/supabase-js'
+import { isIndexableCharacter } from '../../src/lib/indexPolicy'
 import { fetchGsc, type GscResult } from './fetchGsc'
 
 dotenv.config({ path: '.env.local' })
@@ -54,10 +55,6 @@ type CharRow = {
   tags: string[] | null
   name: string | null
 }
-
-// ページ側 hasRichData と同条件（インデックス対象=情報量のあるページ）
-const isRich = (c: CharRow): boolean =>
-  !!c.description || !!c.voice_actor || c.age != null || c.height != null || !!c.birthday || (c.tags?.length ?? 0) >= 1
 
 // ---- DB全件取得（db.tsと同じページング方式） ----
 async function fetchAll<T>(table: string, columns: string): Promise<T[]> {
@@ -177,8 +174,8 @@ async function main() {
   // --- アニメ指標 ---
   const orphanAnimes = visibleAnimes.filter((a) => !reachable(`anime:${a.anime_id}`))
 
-  // --- キャラ指標（インデックス対象=richのみを本命に） ---
-  const richChars = chars.filter(isRich)
+  // --- キャラ指標（インデックス対象=indexPolicyの基準を満たすキャラのみ） ---
+  const richChars = chars.filter(isIndexableCharacter)
   const orphanRichChars = richChars.filter((c) => !reachable(`char:${c.character_id}`))
 
   // 孤立キャラの理由分類

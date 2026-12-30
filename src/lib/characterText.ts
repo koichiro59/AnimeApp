@@ -98,15 +98,3 @@ export const buildMetaDescription = (character: Character, anime: Anime | null):
   }
   return base.length > 120 ? `${base.slice(0, 119)}…` : base
 }
-
-/**
- * ページをインデックス対象にして良いだけの情報量があるか。
- * 名前と性別しか無いような本当に空のページは noindex のままにする。
- */
-export const hasRichData = (character: Character): boolean =>
-  !!character.description ||
-  !!character.voice_actor ||
-  (character.tags?.length ?? 0) >= 1 ||
-  character.age != null ||
-  character.height != null ||
-  !!character.birthday

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { fetchCharacterById, fetchAnimeById, fetchCharactersByAnimeId, fetchCanonicalCharacterId } from '@/lib/db'
-import { buildCharacterDescription, buildCharacterTitle, buildMetaDescription, hasRichData } from '@/lib/characterText'
+import { fetchCharacterById, fetchAnimeById, fetchCharactersByAnimeId, fetchCharacterIndexing } from '@/lib/db'
+import { buildCharacterDescription, buildCharacterTitle, buildMetaDescription } from '@/lib/characterText'
 import { notFound } from 'next/navigation'
 
 export const dynamicParams = true
@@ -25,19 +25,16 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
   const description = buildMetaDescription(character, anime)
 
-  // 薄コンテンツ、または登場作品が非公開のキャラは noindex（サイトマップ除外と揃える）
-  const isThinContent = !hasRichData(character) || anime?.is_hidden === true
-
-  // 同一キャラ（同anilist_id）の重複ページは正規ページにcanonicalを集約する
-  const canonicalId =
-    (character.anilist_id != null && (await fetchCanonicalCharacterId(character.anilist_id))) || id
+  // 公開基準(lib/indexPolicy)を満たさないキャラは noindex。重複ページは正規ページへ canonical を集約する。
+  // 判定はサイトマップと共通。
+  const { canonicalId, indexable } = await fetchCharacterIndexing(character, anime?.is_hidden === false)
   const canonicalUrl = `https://aniref.net/character/${canonicalId}`
 
   return {
     title: pageTitle,
     description,
     alternates: { canonical: canonicalUrl },
-    ...(isThinContent && { robots: { index: false, follow: true } }),
+    ...(!indexable && { robots: { index: false, follow: true } }),
     openGraph: {
       title: pageTitle,
       description,
